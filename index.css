@@ -1,0 +1,527 @@
+import { initializeApp, getApps, getApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+import fs from "fs";
+import path from "path";
+import { 
+  VisionAnalysisResult, 
+  PriorityAnalysisResult, 
+  ResolutionPlanResult,
+  PredictiveHotspot,
+  CivicHealthReport
+} from "./agents";
+
+export interface Issue {
+  issue_id: string;
+  title: string;
+  description: string;
+  category: string;
+  severity: "Low" | "Medium" | "High" | "Critical";
+  priority_score: number;
+  latitude: number;
+  longitude: number;
+  image_url: string;
+  status: "submitted" | "verified" | "assigned" | "in_progress" | "resolved";
+  created_at: string;
+  resolved_at: string | null;
+  citizen_id: string;
+  citizen_name: string;
+  upvotes: number;
+  commentsCount: number;
+  agentAnalysis?: {
+    vision?: VisionAnalysisResult;
+    priority?: PriorityAnalysisResult;
+    resolution?: ResolutionPlanResult;
+  };
+}
+
+export interface Comment {
+  commentId: string;
+  issueId: string;
+  userId: string;
+  userName: string;
+  userRole: "citizen" | "moderator" | "officer";
+  text: string;
+  createdAt: string;
+}
+
+export interface Verification {
+  verificationId: string;
+  issueId: string;
+  userId: string;
+  type: "upvote" | "confirm_exists" | "dispute";
+  createdAt: string;
+}
+
+export interface Reward {
+  rewardId: string;
+  title: string;
+  cost: number;
+  description: string;
+  category: string;
+}
+
+export interface UserProfile {
+  userId: string;
+  name: string;
+  email: string;
+  role: "citizen" | "moderator" | "officer";
+  points: number;
+  badge: string;
+  createdAt: string;
+}
+
+// Read Firebase config
+const configPath = path.join(process.cwd(), "firebase-applet-config.json");
+let firebaseConfig: any = {};
+if (fs.existsSync(configPath)) {
+  try {
+    firebaseConfig = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  } catch (e) {
+    console.error("Failed to read firebase config file:", e);
+  }
+}
+
+// Initialize firebase-admin
+if (getApps().length === 0) {
+  initializeApp({
+    projectId: firebaseConfig.projectId,
+  });
+}
+
+// Access custom database
+const db = firebaseConfig.firestoreDatabaseId
+  ? getFirestore(getApp(), firebaseConfig.firestoreDatabaseId)
+  : getFirestore();
+
+class Database {
+  public rewards: Reward[] = [];
+
+  constructor() {
+    this.rewards = [
+      { rewardId: "r1", title: "Free Bus Transit Pass (1 Week)", cost: 500, description: "Unlimited travel on city municipal transit lines.", category: "civic_perks" },
+      { rewardId: "r2", title: "Adopt-A-Tree Community Plaque", cost: 800, description: "Have a local sapling planted in your honor with a customized physical sign.", category: "tree_planting" },
+      { rewardId: "r3", title: "Local Coffee Shop Voucher ($15)", cost: 300, description: "Support community businesses. Redeemable at any partner bakery or cafe.", category: "civic_perks" },
+      { rewardId: "r4", title: "Community Garden Hero Kit", cost: 400, description: "A high-quality heirloom seed package, garden trowel, and composting starter set.", category: "community" },
+      { rewardId: "r5", title: "Priority Municipal Townhall Seating", cost: 1000, description: "Reserved VIP seating and early-submission question privileges for municipal hearings.", category: "civic_perks" }
+    ];
+    
+    // Seed database in the background if empty
+    this.seedIfNeeded().catch(err => console.error("Error running auto-seed:", err));
+  }
+
+  private async seedIfNeeded() {
+    try {
+      const issuesColl = db.collection("issues");
+      const snapshot = await issuesColl.limit(1).get();
+      if (snapshot.empty) {
+        console.log("[Firebase Seeder] No issues found in Firestore. Hydrating standard seed data...");
+        await this.runSeed();
+      } else {
+        console.log("[Firebase Seeder] Database already populated. Skipping automatic seeding.");
+      }
+    } catch (e) {
+      console.error("[Firebase Seeder] Error seeding Firestore database:", e);
+    }
+  }
+
+  public async runSeed() {
+    const batch = db.batch();
+
+    // 1. Seed users
+    const users = [
+      { userId: "u1", name: "Alex Mercer", email: "alex@civichawk.org", role: "citizen", points: 420, badge: "Local Hero", createdAt: "2026-05-15T10:00:00Z" },
+      { userId: "u2", name: "Director Sarah Jenkins", email: "s.jenkins@cityhall.gov", role: "officer", points: 0, badge: "Municipal Captain", createdAt: "2026-04-01T08:30:00Z" },
+      { userId: "u3", name: "David Kim", email: "david.kim@civicmod.org", role: "moderator", points: 850, badge: "Urban Guardian", createdAt: "2026-05-20T14:15:00Z" }
+    ];
+    for (const u of users) {
+      batch.set(db.collection("users").doc(u.userId), u);
+    }
+
+    // 2. Seed rewards
+    for (const r of this.rewards) {
+      batch.set(db.collection("rewards").doc(r.rewardId), r);
+    }
+
+    // 3. Seed issues
+    const baseIssues: Omit<Issue, "upvotes" | "commentsCount">[] = [
+      {
+        issue_id: "iss_01",
+        title: "Deep Pothole on Right-hand Lane",
+        description: "Large, 8-inch deep pothole at the intersection of Valencia and 18th St. It is causing bicyclists to swerve into vehicle traffic and cars to brake suddenly. Extremely dangerous during nighttime.",
+        category: "Pothole",
+        severity: "High",
+        priority_score: 78,
+        latitude: 37.7618,
+        longitude: -122.4218,
+        image_url: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?auto=format&fit=crop&w=600&q=80",
+        status: "assigned",
+        created_at: "2026-06-25T14:30:00Z",
+        resolved_at: null,
+        citizen_id: "u1",
+        citizen_name: "Alex Mercer",
+        agentAnalysis: {
+          vision: {
+            detected_category: "Pothole",
+            severity: "High",
+            evidence: ["Deep asphalt crater", "Loose gravel hazard", "Lane center positioning"],
+            confidence_score: 95
+          },
+          priority: {
+            priority_score: 78,
+            criticality_level: "High",
+            recommended_response_time: "24 hours",
+            rationale: "Positioned on Valencia St bike corridor. Swerving introduces acute risk to non-vehicular commuters. Severity High based on crater depth."
+          },
+          resolution: {
+            suggested_department: "Department of Public Works",
+            required_resources: ["Rapid-setting hot mix asphalt", "Safety barrier cones", "Compactor", "Crew of 2"],
+            estimated_repair_effort_hours: 4,
+            estimated_cost_usd: 350,
+            resolution_checklist: [
+              "Secure work lane with professional safety signage",
+              "Clear debris and standing moisture from the crater",
+              "Pour dynamic polymer asphalt compound",
+              "Compact and steam seal surface to match road grade"
+            ],
+            action_recommendations: "Schedule repair between 10:00 AM and 2:00 PM to minimize arterial commute congestion."
+          }
+        }
+      },
+      {
+        issue_id: "iss_02",
+        title: "Active Main Line Water Leakage",
+        description: "Substantial clean water pipeline leak erupting from beneath the footpath. Water is flooding the curb and flowing down 24th St. Thousands of gallons are being wasted and water pressure is dropping in adjacent apartments.",
+        category: "Water leakage",
+        severity: "Critical",
+        priority_score: 92,
+        latitude: 37.7525,
+        longitude: -122.4184,
+        image_url: "https://images.unsplash.com/photo-1504307651254-35680f356dfd?auto=format&fit=crop&w=600&q=80",
+        status: "in_progress",
+        created_at: "2026-06-28T09:12:00Z",
+        resolved_at: null,
+        citizen_id: "u1",
+        citizen_name: "Alex Mercer",
+        agentAnalysis: {
+          vision: {
+            detected_category: "Water leakage",
+            severity: "Critical",
+            evidence: ["High-volume liquid displacement", "Flooding curb channel", "Sub-surface asphalt undermining"],
+            confidence_score: 98
+          },
+          priority: {
+            priority_score: 92,
+            criticality_level: "Critical",
+            recommended_response_time: "4 hours",
+            rationale: "Critical water loss event. Threat of foundational undermining of adjacent brick sidewalk. Drop in domestic pressure triggers safety protocols."
+          },
+          resolution: {
+            suggested_department: "Municipal Water Authority",
+            required_resources: ["Sub-surface sensor kit", "Replacement 6-inch pipe segment", "Water mains shutoff key", "Excavator"],
+            estimated_repair_effort_hours: 8,
+            estimated_cost_usd: 1200,
+            resolution_checklist: [
+              "Locate and isolate the local water manifold valve",
+              "Secure nearby utility markings (Gas/Electrical)",
+              "Excavate undermined sidewalk quadrant",
+              "Replace cracked cast-iron coupling with heavy-duty ductile iron",
+              "Backfill with gravel and repave concrete walk"
+            ],
+            action_recommendations: "Issue immediate temporary low-pressure warning to adjacent residential blocks."
+          }
+        }
+      },
+      {
+        issue_id: "iss_03",
+        title: "Illegal Toxic Waste & Electronics Dump",
+        description: "Multiple lead-acid batteries, old cathode-ray tube televisions, and household chemicals dumped on the alleyway of Minna St. Heavy chemical smell, rain is forecast tomorrow which could wash this into the sewer grid.",
+        category: "Garbage dump",
+        severity: "High",
+        priority_score: 85,
+        latitude: 37.7812,
+        longitude: -122.4111,
+        image_url: "https://images.unsplash.com/photo-1611284446314-60a58ac0deb9?auto=format&fit=crop&w=600&q=80",
+        status: "submitted",
+        created_at: "2026-06-29T17:45:00Z",
+        resolved_at: null,
+        citizen_id: "u3",
+        citizen_name: "David Kim",
+        agentAnalysis: {
+          vision: {
+            detected_category: "Garbage dump",
+            severity: "High",
+            evidence: ["Electronics debris (CRT)", "Batteries", "Corrosive chemical containers"],
+            confidence_score: 91
+          },
+          priority: {
+            priority_score: 85,
+            criticality_level: "High",
+            recommended_response_time: "12 hours",
+            rationale: "Immediate environmental risk. Imminent precipitation threatens sewer runoff pollution of lead and heavy metals. Fire hazard due to batteries."
+          },
+          resolution: {
+            suggested_department: "Sanitation & HazMat Division",
+            required_resources: ["Hazardous chemical containers", "Heavy-duty loading vehicle", "Protective respiratory masks", "Absorbent ground pads"],
+            estimated_repair_effort_hours: 3,
+            estimated_cost_usd: 450,
+            resolution_checklist: [
+              "Cordon off Minna St alleyway to bypass pedestrians",
+              "Deploy chemical absorbent pads on current liquid runoff",
+              "Isolate batteries into secure plastic transit boxes",
+              "Load electronic monitors into e-waste truck",
+              "Pressure-wash ground with specialized neutralizing agent"
+            ],
+            action_recommendations: "Check nearby traffic security cameras for license plates to trace perpetrator."
+          }
+        }
+      },
+      {
+        issue_id: "iss_04",
+        title: "Flickering / Fully Damaged Streetlight",
+        description: "The overhead streetlight has been fully broken and dark for 2 weeks. It makes this corner of Mission and 21st St extremely dark and unsafe. There are senior apartments on this corner.",
+        category: "Damaged streetlight",
+        severity: "Medium",
+        priority_score: 55,
+        latitude: 37.7571,
+        longitude: -122.4191,
+        image_url: "https://images.unsplash.com/photo-1508514177221-188b1cf16e9d?auto=format&fit=crop&w=600&q=80",
+        status: "verified",
+        created_at: "2026-06-22T21:00:00Z",
+        resolved_at: null,
+        citizen_id: "u1",
+        citizen_name: "Alex Mercer",
+        agentAnalysis: {
+          vision: {
+            detected_category: "Damaged streetlight",
+            severity: "Medium",
+            evidence: ["Extinguished sodium lamp head", "Flickering arc ballast"],
+            confidence_score: 89
+          },
+          priority: {
+            priority_score: 55,
+            criticality_level: "Medium",
+            recommended_response_time: "48 hours",
+            rationale: "Increases vulnerable citizen safety concerns near elder apartments. High impact on pedestrian visibility. Score set to Medium."
+          },
+          resolution: {
+            suggested_department: "Bureau of Street Lighting",
+            required_resources: ["150W LED Replacement Head", "Bucket truck", "Electrical diagnostic unit"],
+            estimated_repair_effort_hours: 2,
+            estimated_cost_usd: 180,
+            resolution_checklist: [
+              "Stage bucket truck safely under lamp arm",
+              "Examine primary electrical circuit box at pole base",
+              "Ascend and swap dead high-pressure sodium head for efficient LED",
+              "Verify correct photoelectric light sensor function"
+            ],
+            action_recommendations: "Utilize high-efficiency 4000K daylight LED bulb to improve spatial rendering for seniors."
+          }
+        }
+      },
+      {
+        issue_id: "iss_05",
+        title: "Large Tree Limb Blocking Roadway",
+        description: "A huge oak branch snapped during yesterday's strong winds. It is fully blocking the westbound lane of Folsom St, forcing cars to merge blindly into oncoming lanes. High head-on collision risk.",
+        category: "Road blockage",
+        severity: "High",
+        priority_score: 82,
+        latitude: 37.7732,
+        longitude: -122.4118,
+        image_url: "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=600&q=80",
+        status: "resolved",
+        created_at: "2026-06-20T11:00:00Z",
+        resolved_at: "2026-06-21T15:30:00Z",
+        citizen_id: "u3",
+        citizen_name: "David Kim",
+        agentAnalysis: {
+          vision: {
+            detected_category: "Road blockage",
+            severity: "High",
+            evidence: ["Felled wood debris", "Blocked lane vector", "Shattered bark"],
+            confidence_score: 97
+          },
+          priority: {
+            priority_score: 82,
+            criticality_level: "High",
+            recommended_response_time: "12 hours",
+            rationale: "Active road obstruction forcing blind head-on lane merging. Urgent safety impact."
+          },
+          resolution: {
+            suggested_department: "Urban Forestry & Emergency Services",
+            required_resources: ["Heavy chainsaws", "Wood chipper truck", "Traffic redirect signs"],
+            estimated_repair_effort_hours: 3,
+            estimated_cost_usd: 300,
+            resolution_checklist: [
+              "Set up emergency lane closures",
+              "Chop branch into manageable sections with chainsaws",
+              "Load logs and process twigs in mobile wood chipper",
+              "Sweep lane clear of sawdust and tree sap"
+            ],
+            action_recommendations: "Inspect remainder of the oak tree crown for other loose or damaged safety hazards."
+          }
+        }
+      }
+    ];
+
+    const finalIssues = baseIssues.map(i => ({
+      ...i,
+      upvotes: i.status === "resolved" ? 18 : i.status === "in_progress" ? 12 : i.status === "assigned" ? 7 : 2,
+      commentsCount: i.status === "resolved" ? 3 : 1
+    }));
+
+    for (const issue of finalIssues) {
+      batch.set(db.collection("issues").doc(issue.issue_id), issue);
+    }
+
+    // 4. Seed comments
+    const comments = [
+      { commentId: "c1", issueId: "iss_01", userId: "u3", userName: "David Kim", userRole: "moderator", text: "Verified duplicate reports within 150m and merged them. Upvoting priority.", createdAt: "2026-06-25T15:00:00Z" },
+      { commentId: "c2", issueId: "iss_02", userId: "u2", userName: "Sarah Jenkins", userRole: "officer", text: "Dispatched Water Authority crew with Mains Key to shut down flow.", createdAt: "2026-06-28T09:45:00Z" },
+      { commentId: "c3", issueId: "iss_05", userId: "u2", userName: "Sarah Jenkins", userRole: "officer", text: "DPW Forestry team cleared logs, mulched branches, and swept road. Closing ticket.", createdAt: "2026-06-21T15:20:00Z" }
+    ];
+    for (const c of comments) {
+      batch.set(db.collection("comments").doc(c.commentId), c);
+    }
+
+    // 5. Seed verifications
+    const verifications = [
+      { verificationId: "v1", issueId: "iss_01", userId: "u3", type: "confirm_exists", createdAt: "2026-06-25T15:00:00Z" },
+      { verificationId: "v2", issueId: "iss_02", userId: "u1", type: "upvote", createdAt: "2026-06-28T09:30:00Z" }
+    ];
+    for (const v of verifications) {
+      batch.set(db.collection("verifications").doc(v.verificationId), v);
+    }
+
+    await batch.commit();
+    console.log("[Firebase Seeder] Seeding completed successfully in single Firestore transaction batch.");
+  }
+
+  // Clear all Firestore databases
+  public async clearAll() {
+    console.log("[Firebase Seeder] Wiping Firestore collections...");
+    const collections = ["issues", "comments", "verifications", "users"];
+    for (const colName of collections) {
+      const snapshot = await db.collection(colName).get();
+      const batch = db.batch();
+      snapshot.docs.forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    console.log("[Firebase Seeder] Wiping completed.");
+  }
+
+  // Database helper methods
+  public async getIssues() {
+    const snapshot = await db.collection("issues").orderBy("created_at", "desc").get();
+    return snapshot.docs.map(doc => doc.data() as Issue);
+  }
+
+  public async getIssueById(id: string) {
+    const doc = await db.collection("issues").doc(id).get();
+    if (!doc.exists) return null;
+    return doc.data() as Issue;
+  }
+
+  public async createIssue(issue: Issue) {
+    await db.collection("issues").doc(issue.issue_id).set(issue);
+    return issue;
+  }
+
+  public async updateIssue(id: string, updates: Partial<Issue>) {
+    const docRef = db.collection("issues").doc(id);
+    await docRef.update(updates);
+    const updatedDoc = await docRef.get();
+    return updatedDoc.data() as Issue;
+  }
+
+  public async getComments(issueId: string) {
+    const snapshot = await db.collection("comments")
+      .where("issueId", "==", issueId)
+      .orderBy("createdAt", "asc")
+      .get();
+    return snapshot.docs.map(doc => doc.data() as Comment);
+  }
+
+  public async addComment(comment: Comment) {
+    await db.collection("comments").doc(comment.commentId).set(comment);
+    
+    // Update commentsCount on issue
+    const docRef = db.collection("issues").doc(comment.issueId);
+    await db.runTransaction(async (transaction) => {
+      const issueDoc = await transaction.get(docRef);
+      if (issueDoc.exists) {
+        const currentCount = issueDoc.data()?.commentsCount || 0;
+        transaction.update(docRef, { commentsCount: currentCount + 1 });
+      }
+    });
+
+    return comment;
+  }
+
+  public async getVerifications(issueId: string) {
+    const snapshot = await db.collection("verifications")
+      .where("issueId", "==", issueId)
+      .orderBy("createdAt", "asc")
+      .get();
+    return snapshot.docs.map(doc => doc.data() as Verification);
+  }
+
+  public async addVerification(v: Verification) {
+    await db.collection("verifications").doc(v.verificationId).set(v);
+    
+    // Increment upvotes on issue
+    const docRef = db.collection("issues").doc(v.issueId);
+    await db.runTransaction(async (transaction) => {
+      const issueDoc = await transaction.get(docRef);
+      if (issueDoc.exists) {
+        const currentUpvotes = issueDoc.data()?.upvotes || 0;
+        transaction.update(docRef, { upvotes: currentUpvotes + 1 });
+      }
+    });
+
+    return v;
+  }
+
+  public async getUserProfile(userId: string): Promise<UserProfile> {
+    const doc = await db.collection("users").doc(userId).get();
+    if (doc.exists) {
+      return doc.data() as UserProfile;
+    }
+    
+    // Return a default profile if not found
+    const defaultProfile: UserProfile = {
+      userId,
+      name: "Anonymous Hero",
+      email: "citizen@community.org",
+      role: "citizen",
+      points: 50,
+      badge: "Civic Novice",
+      createdAt: new Date().toISOString()
+    };
+    await db.collection("users").doc(userId).set(defaultProfile);
+    return defaultProfile;
+  }
+
+  public async updateUserProfile(userId: string, updates: Partial<UserProfile>) {
+    const docRef = db.collection("users").doc(userId);
+    const doc = await docRef.get();
+    if (doc.exists) {
+      await docRef.update(updates);
+      const updated = await docRef.get();
+      return updated.data() as UserProfile;
+    } else {
+      const defaultProfile: UserProfile = {
+        userId,
+        name: updates.name || "Anonymous Hero",
+        email: updates.email || "citizen@community.org",
+        role: updates.role || "citizen",
+        points: updates.points || 50,
+        badge: updates.badge || "Civic Novice",
+        createdAt: new Date().toISOString()
+      };
+      await docRef.set(defaultProfile);
+      return defaultProfile;
+    }
+  }
+}
+
+export const dbInstance = new Database();

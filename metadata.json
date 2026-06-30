@@ -1,0 +1,6 @@
+{
+  "name": "Community Hero AI",
+  "description": "Autonomous civic issue resolution platform powered by agentic AI to analyze, prioritize, and resolve community reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

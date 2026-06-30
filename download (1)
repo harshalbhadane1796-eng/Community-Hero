@@ -1,0 +1,185 @@
+import React, { useState } from "react";
+import { 
+  Settings, 
+  UserCheck, 
+  RotateCcw, 
+  Sparkles, 
+  Brain, 
+  ShieldAlert, 
+  CheckCircle,
+  AlertTriangle,
+  Lightbulb,
+  Cpu
+} from "lucide-react";
+import { UserProfile } from "../types";
+
+interface SettingsPanelProps {
+  profile: UserProfile;
+  onUpdateRole: (role: "citizen" | "moderator" | "officer") => Promise<void>;
+  onResetDatabase: () => Promise<void>;
+}
+
+export default function SettingsPanel({ profile, onUpdateRole, onResetDatabase }: SettingsPanelProps) {
+  const [isResetting, setIsResetting] = useState(false);
+  const [roleUpdating, setRoleUpdating] = useState(false);
+
+  const handleRoleChange = async (role: "citizen" | "moderator" | "officer") => {
+    setRoleUpdating(true);
+    try {
+      await onUpdateRole(role);
+    } finally {
+      setRoleUpdating(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!confirm("Are you sure you want to reset and re-seed the civic database with mock reports?")) {
+      return;
+    }
+    setIsResetting(true);
+    try {
+      await onResetDatabase();
+      alert("Database reset and re-seeded successfully!");
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-6" id="settings_panel">
+      
+      {/* Title */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Settings className="h-5 w-5 text-indigo-500" /> Platform Configurations & Agent Directory
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Test municipal roles, reload system databases, and understand our underlying agentic AI layout layers.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        
+        {/* Left Side: Role Switcher & Database actions */}
+        <div className="space-y-6">
+          
+          {/* Role Switcher */}
+          <div className="glass-card rounded-xl p-6 space-y-4 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-1.5">
+              <UserCheck className="h-4.5 w-4.5 text-indigo-500" /> Switch Active Persona Credentials
+            </h3>
+            <p className="text-xs text-slate-500 leading-normal">
+              Switching roles changes authorization scopes. For example, Municipal Officers have access to resolution queues, checklists, and work dispatcher actions.
+            </p>
+
+            <div className="space-y-2 text-xs">
+              <button
+                onClick={() => handleRoleChange("citizen")}
+                disabled={roleUpdating}
+                className={`w-full text-left p-3 rounded-lg border font-medium flex items-center justify-between transition ${
+                  profile.role === "citizen" 
+                    ? "bg-indigo-50/50 border-indigo-500 text-indigo-600 dark:bg-indigo-950/20" 
+                    : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                <span>Citizen (David Kim)</span>
+                <span className="font-mono text-[9px] uppercase tracking-wider bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">Active</span>
+              </button>
+
+              <button
+                onClick={() => handleRoleChange("moderator")}
+                disabled={roleUpdating}
+                className={`w-full text-left p-3 rounded-lg border font-medium flex items-center justify-between transition ${
+                  profile.role === "moderator" 
+                    ? "bg-indigo-50/50 border-indigo-500 text-indigo-600 dark:bg-indigo-950/20" 
+                    : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                <span>Community Moderator</span>
+                {profile.role === "moderator" && <span className="font-mono text-[9px] uppercase tracking-wider bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">Active</span>}
+              </button>
+
+              <button
+                onClick={() => handleRoleChange("officer")}
+                disabled={roleUpdating}
+                className={`w-full text-left p-3 rounded-lg border font-medium flex items-center justify-between transition ${
+                  profile.role === "officer" 
+                    ? "bg-indigo-50/50 border-indigo-500 text-indigo-600 dark:bg-indigo-950/20" 
+                    : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                <span>Municipal Dispatch Officer</span>
+                {profile.role === "officer" && <span className="font-mono text-[9px] uppercase tracking-wider bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">Active</span>}
+              </button>
+            </div>
+          </div>
+
+          {/* Database reseed */}
+          <div className="glass-card rounded-xl p-6 space-y-4 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-1.5">
+              <RotateCcw className="h-4.5 w-4.5 text-indigo-500" /> Database Reseeding
+            </h3>
+            <p className="text-xs text-slate-500 leading-normal">
+              Reset the local state caches. Resets points balances, clears all newly uploaded image records, and restores pristine mock data points.
+            </p>
+            
+            <button
+              onClick={handleReset}
+              disabled={isResetting}
+              className="w-full py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+            >
+              <RotateCcw className="h-4 w-4" /> Reset & Re-Seed Database
+            </button>
+          </div>
+
+        </div>
+
+        {/* Right Side: Informational overview of the 6 AI Agents */}
+        <div className="glass-card rounded-xl p-6 space-y-4 shadow-sm text-xs">
+          <h3 className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-2">
+            <Cpu className="h-4.5 w-4.5 text-indigo-500" /> AI Agent Core Architecture Directory
+          </h3>
+
+          <div className="space-y-4 leading-relaxed">
+            
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 1: Vision Analysis Agent</h4>
+              <p className="text-slate-500">Evaluates raw uploaded photos via Google Gemini Vision models to automatically detect defect type, hazard severity, and gather visual evidence logs.</p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 2: Validation Agent</h4>
+              <p className="text-slate-500">Compares incoming coordinates against active nearby complaints to flag duplicate filings and aggregate community support scores.</p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 3: Priority Agent</h4>
+              <p className="text-slate-500">Calculates mathematical threat vectors and pedestrian codes to award a final priority rating (0-100%) and allocate strict response SLA timelines.</p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 4: Resolution Planner Agent</h4>
+              <p className="text-slate-500">Pre-allocates material supplies, drafts labor budgets, estimates completion hours, and issues full step-by-step SOP checklists for on-site dispatchers.</p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 5: Predictive Infrastructure Agent</h4>
+              <p className="text-slate-500">Evaluates coordinate aggregates to identify physical decay hotspots, model deteriorating pipelines, and map preventive engineering tasks.</p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="font-bold text-indigo-600 dark:text-indigo-400">Agent 6: Community Insights Agent</h4>
+              <p className="text-slate-500">Evaluates macro ticket feedback to issue executive weekly digests, compile municipal health index logs, and suggest public policy adaptations.</p>
+            </div>
+
+          </div>
+
+        </div>
+
+      </div>
+
+    </div>
+  );
+}
